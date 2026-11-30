@@ -34,10 +34,46 @@ def test_round_robin_and_passthrough():
     pool = UpstreamPool(urls=urls, transport=_recording_transport(hits))
 
     async def run():
-        results = [await pool.forward({"prompt": "p"}) for _ in range(4)]
+        results = [await pool.forward({"prompt": f"p{i}", "max_tokens": 8}) for i in range(4)]
         await pool.aclose()
         return results
 
     results = asyncio.run(run())
     assert hits == ["http://u1:9000", "http://u2:9000", "http://u3:9000", "http://u1:9000"]
     assert all(r == (200, {"completion": "ok"}) for r in results)
+
+
+def test_cache_hit_skips_upstream():
+    hits: list[str] = []
+    pool = UpstreamPool(urls=["http://u1:9000", "http://u2:9000"],
+                        transport=_recording_transport(hits))
+
+    async def run():
+        a = await pool.forward({"prompt": "p", "max_tokens": 8})
+        b = await pool.forward({"prompt": "p", "max_tokens": 8})
+        c = await pool.forward({"prompt": "p", "max_tokens": 16})
+        await pool.aclose()
+        return a, b, c
+
+    a, b, c = asyncio.run(run())
+    assert a == b == c == (200, {"completion": "ok"})
+    assert hits == ["http://u1:9000", "http://u2:9000"]
+
+
+def test_cache_skips_error_responses():
+    calls: list[int] = []
+
+    async def handler(request: httpx.Request) -> httpx.Response:
+        calls.append(1)
+        return httpx.Response(503, json={"detail": "overloaded"})
+
+    pool = UpstreamPool(urls=["http://u1:9000"], transport=httpx.MockTransport(handler))
+
+    async def run():
+        results = [await pool.forward({"prompt": "p", "max_tokens": 8}) for _ in range(2)]
+        await pool.aclose()
+        return results
+
+    results = asyncio.run(run())
+    assert results == [(503, {"detail": "overloaded"})] * 2
+    assert len(calls) == 2

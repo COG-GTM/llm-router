@@ -10,11 +10,19 @@ class UpstreamPool:
                  transport: httpx.AsyncBaseTransport | None = None):
         self._urls = cycle(urls or upstream_urls())
         self._client = httpx.AsyncClient(timeout=None, transport=transport)
+        self._cache: dict[tuple[str, int], tuple[int, dict]] = {}
 
     async def forward(self, payload: dict) -> tuple[int, dict]:
+        key = (payload["prompt"], payload["max_tokens"])
+        cached = self._cache.get(key)
+        if cached is not None:
+            return cached
         url = next(self._urls)
         resp = await self._client.post(f"{url}/v1/completions", json=payload)
-        return resp.status_code, resp.json()
+        result = resp.status_code, resp.json()
+        if resp.status_code == 200:
+            self._cache[key] = result
+        return result
 
     async def aclose(self) -> None:
         await self._client.aclose()
