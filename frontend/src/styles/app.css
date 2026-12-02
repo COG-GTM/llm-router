@@ -619,6 +619,7 @@ button {
 
 .composer {
   display: flex;
+  flex-wrap: wrap;
   align-items: flex-end;
   gap: 10px;
   padding: 16px 24px 20px;
@@ -628,6 +629,7 @@ button {
 
 .composer-input {
   flex: 1;
+  min-width: 0;
   resize: none;
   max-height: 200px;
   padding: 10px 14px;
@@ -648,10 +650,9 @@ button {
 }
 
 .composer-limit {
-  align-self: center;
+  flex-basis: 100%;
   color: var(--danger);
   font-size: 12px;
-  white-space: nowrap;
 }
 
 .composer-input:disabled {
