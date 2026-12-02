@@ -73,6 +73,12 @@ class UpstreamPool:
         if self._failure_cooldown > 0:
             self._down_until[url] = time.monotonic() + self._failure_cooldown
 
+    def _clear_down(self, url: str, since: float) -> None:
+        # A reply only proves recovery if the replica was marked down before this request began.
+        until = self._down_until.get(url)
+        if until is not None and until - self._failure_cooldown <= since:
+            del self._down_until[url]
+
     async def forward(self, payload: dict) -> tuple[int, dict]:
         if self._inflight >= self._max_inflight:
             return 503, {"detail": "router busy, try again later"}
@@ -93,9 +99,10 @@ class UpstreamPool:
             if remaining <= 0:
                 return 504, {"detail": "upstream timed out"}
             try:
+                started = time.monotonic()
                 async with asyncio.timeout(remaining):
                     resp = await self._client.post(f"{url}/v1/completions", json=payload)
-                self._down_until.pop(url, None)
+                self._clear_down(url, started)
                 return resp.status_code, resp.json()
             except (httpx.ConnectError, httpx.ConnectTimeout) as exc:
                 # The request never reached this replica, so trying the next one is safe.
