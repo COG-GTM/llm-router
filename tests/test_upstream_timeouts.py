@@ -343,3 +343,25 @@ def test_stale_reply_does_not_clear_newer_cooldown():
         return down
 
     assert asyncio.run(run())
+
+
+def test_reply_clears_infinite_cooldown():
+    down = {"a": True}
+
+    async def handler(request: httpx.Request) -> httpx.Response:
+        if down["a"]:
+            raise httpx.ConnectError("refused", request=request)
+        return httpx.Response(200, json={"completion": "ok"})
+
+    pool = UpstreamPool(urls=["http://a:1"], transport=httpx.MockTransport(handler),
+                        timeout=FAST, total_timeout=1, failure_cooldown=float("inf"))
+
+    async def run():
+        assert (await pool.forward({"prompt": "p"}))[0] == 502
+        down["a"] = False
+        assert (await pool.forward({"prompt": "p"}))[0] == 200
+        cleared = "http://a:1" not in pool._down_until
+        await pool.aclose()
+        return cleared
+
+    assert asyncio.run(run())

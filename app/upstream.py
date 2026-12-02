@@ -46,6 +46,7 @@ class UpstreamPool:
                                   if failure_cooldown is None else failure_cooldown)
         self._inflight = 0
         self._down_until: dict[str, float] = {}
+        self._down_at: dict[str, float] = {}
         self._client = httpx.AsyncClient(
             timeout=timeout or httpx.Timeout(
                 connect=config.upstream_connect_timeout(),
@@ -71,13 +72,16 @@ class UpstreamPool:
 
     def _mark_down(self, url: str) -> None:
         if self._failure_cooldown > 0:
-            self._down_until[url] = time.monotonic() + self._failure_cooldown
+            now = time.monotonic()
+            self._down_at[url] = now
+            self._down_until[url] = now + self._failure_cooldown
 
     def _clear_down(self, url: str, since: float) -> None:
         # A reply only proves recovery if the replica was marked down before this request began.
-        until = self._down_until.get(url)
-        if until is not None and until - self._failure_cooldown <= since:
-            del self._down_until[url]
+        marked = self._down_at.get(url)
+        if marked is not None and marked <= since:
+            del self._down_at[url]
+            self._down_until.pop(url, None)
 
     async def forward(self, payload: dict) -> tuple[int, dict]:
         if self._inflight >= self._max_inflight:
