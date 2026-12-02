@@ -371,3 +371,27 @@ def test_openapi_documents_router_errors():
     paths = main.app.openapi()["paths"]
     for path in ("/v1/generate", "/v1/chat"):
         assert {"502", "503", "504"} <= set(paths[path]["post"]["responses"])
+
+
+def test_all_cooling_fallback_rotates_between_requests():
+    hits: list[str] = []
+
+    async def handler(request: httpx.Request) -> httpx.Response:
+        hits.append(request.url.host)
+        if request.url.host == "a":
+            await asyncio.sleep(5)
+        return httpx.Response(200, json={"completion": "ok"})
+
+    pool = UpstreamPool(urls=["http://a:1", "http://b:1"], transport=httpx.MockTransport(handler),
+                        timeout=FAST, total_timeout=0.2, failure_cooldown=60)
+    pool._mark_down("http://a:1")
+    pool._mark_down("http://b:1")
+
+    async def run():
+        first = await pool.forward({"prompt": "p"})
+        second = await pool.forward({"prompt": "p"})
+        await pool.aclose()
+        return first[0], second[0]
+
+    assert asyncio.run(run()) == (504, 200)
+    assert hits == ["a", "b"]

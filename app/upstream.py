@@ -75,6 +75,9 @@ class UpstreamPool:
             if self._down_until.get(url, 0.0) <= now:
                 return url
             fallback = fallback or url
+        # A full scan leaves the cursor where it started; step past it so the
+        # next all-cooling request falls back to a different replica.
+        next(self._urls)
         return fallback
 
     def _mark_down(self, url: str) -> None:
