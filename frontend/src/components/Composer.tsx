@@ -2,6 +2,8 @@ import { useState } from "react";
 import type { KeyboardEvent } from "react";
 import { useApp } from "../state/store";
 
+export const MAX_MESSAGE_CHARS = 32_000;
+
 export function Composer() {
   const { state, actions } = useApp();
   const [text, setText] = useState("");
@@ -28,6 +30,7 @@ export function Composer() {
         placeholder="Send a message…"
         value={text}
         disabled={disabled}
+        maxLength={MAX_MESSAGE_CHARS}
         onChange={(event) => setText(event.target.value)}
         onKeyDown={onKeyDown}
         rows={1}

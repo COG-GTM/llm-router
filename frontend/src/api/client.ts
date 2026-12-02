@@ -10,7 +10,11 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     let detail = `${resp.status} ${resp.statusText}`;
     try {
       const body = await resp.json();
-      if (body.detail) detail = String(body.detail);
+      if (Array.isArray(body.detail)) {
+        detail = body.detail.map((d: { msg?: unknown }) => String(d?.msg ?? d)).join("; ");
+      } else if (body.detail) {
+        detail = String(body.detail);
+      }
     } catch {
       /* non-JSON error body */
     }
