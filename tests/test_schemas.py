@@ -80,3 +80,19 @@ def test_info_response_shape():
     assert info.models == ["default"]
     with pytest.raises(ValidationError):
         InfoResponse(name="llm-router", version="0.1.0", uptime_s=1.5)
+
+
+@pytest.mark.parametrize("max_tokens", [0, -1, 4097, 10**9])
+def test_max_tokens_is_bounded(max_tokens):
+    with pytest.raises(ValidationError):
+        GenerateRequest(prompt="hi", max_tokens=max_tokens)
+    with pytest.raises(ValidationError):
+        ChatRequest(conversation_id="c1", message="hi", max_tokens=max_tokens)
+
+
+def test_prompt_and_message_length_are_bounded():
+    assert GenerateRequest(prompt="x" * 32_000).prompt
+    with pytest.raises(ValidationError):
+        GenerateRequest(prompt="x" * 32_001)
+    with pytest.raises(ValidationError):
+        ChatRequest(conversation_id="c1", message="x" * 32_001)

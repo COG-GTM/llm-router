@@ -1,15 +1,18 @@
-from pydantic import BaseModel, model_validator
+from pydantic import BaseModel, Field, model_validator
+
+MAX_TOKENS_LIMIT = 4096
+MAX_INPUT_CHARS = 32_000
 
 
 class GenerateRequest(BaseModel):
-    prompt: str
-    max_tokens: int = 64
+    prompt: str = Field(max_length=MAX_INPUT_CHARS)
+    max_tokens: int = Field(64, ge=1, le=MAX_TOKENS_LIMIT)
 
 
 class ChatRequest(BaseModel):
     conversation_id: str
-    message: str
-    max_tokens: int = 64
+    message: str = Field(max_length=MAX_INPUT_CHARS)
+    max_tokens: int = Field(64, ge=1, le=MAX_TOKENS_LIMIT)
     model: str | None = None
 
 

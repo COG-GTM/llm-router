@@ -1,0 +1,169 @@
+import asyncio
+import time
+
+import httpx
+import pytest
+from fastapi.testclient import TestClient
+
+from app import main
+from app.upstream import UpstreamPool
+
+FAST = httpx.Timeout(connect=0.5, read=0.3, write=0.5, pool=0.5)
+
+
+def _sleeping_transport(seconds: float) -> httpx.MockTransport:
+    async def handler(request: httpx.Request) -> httpx.Response:
+        await asyncio.sleep(seconds)
+        return httpx.Response(200, json={"completion": "late"})
+
+    return httpx.MockTransport(handler)
+
+
+def test_client_has_explicit_timeouts_by_default():
+    pool = UpstreamPool(urls=["http://u1:9000"])
+    t = pool._client.timeout
+    assert None not in (t.connect, t.read, t.write, t.pool)
+    asyncio.run(pool.aclose())
+
+
+def test_forward_returns_504_when_backend_is_slower_than_deadline():
+    pool = UpstreamPool(urls=["http://u1:9000"], transport=_sleeping_transport(5),
+                        timeout=FAST, total_timeout=0.3)
+
+    async def run():
+        start = time.monotonic()
+        result = await pool.forward({"prompt": "p"})
+        await pool.aclose()
+        return result, time.monotonic() - start
+
+    (status, body), elapsed = asyncio.run(run())
+    assert status == 504
+    assert body == {"detail": "upstream timed out"}
+    assert elapsed < 1.5
+
+
+def test_read_timeout_against_backend_that_accepts_but_never_replies():
+    async def run():
+        async def hang(reader, writer):
+            await asyncio.sleep(10)
+
+        server = await asyncio.start_server(hang, "127.0.0.1", 0)
+        port = server.sockets[0].getsockname()[1]
+        pool = UpstreamPool(urls=[f"http://127.0.0.1:{port}"], timeout=FAST, total_timeout=10)
+        start = time.monotonic()
+        result = await pool.forward({"prompt": "p"})
+        elapsed = time.monotonic() - start
+        await pool.aclose()
+        server.close()
+        return result, elapsed
+
+    (status, _), elapsed = asyncio.run(run())
+    assert status == 504
+    assert elapsed < 1.5
+
+
+def test_request_beyond_concurrency_cap_fails_fast():
+    release = asyncio.Event()
+
+    async def handler(request: httpx.Request) -> httpx.Response:
+        await release.wait()
+        return httpx.Response(200, json={"completion": "ok"})
+
+    pool = UpstreamPool(urls=["http://u1:9000"], transport=httpx.MockTransport(handler),
+                        timeout=FAST, total_timeout=5, max_inflight=1)
+
+    async def run():
+        first = asyncio.create_task(pool.forward({"prompt": "a"}))
+        await asyncio.sleep(0.05)
+        start = time.monotonic()
+        second = await pool.forward({"prompt": "b"})
+        elapsed = time.monotonic() - start
+        release.set()
+        result = await first
+        third = await pool.forward({"prompt": "c"})
+        await pool.aclose()
+        return result, second, third, elapsed
+
+    first, second, third, elapsed = asyncio.run(run())
+    assert first == (200, {"completion": "ok"})
+    assert second[0] == 503
+    assert elapsed < 0.1
+    assert third == (200, {"completion": "ok"})
+
+
+def test_unreachable_replica_fails_over_and_is_skipped_during_cooldown():
+    hits: list[str] = []
+
+    async def handler(request: httpx.Request) -> httpx.Response:
+        hits.append(request.url.host)
+        if request.url.host == "down":
+            raise httpx.ConnectError("refused", request=request)
+        return httpx.Response(200, json={"completion": "ok"})
+
+    pool = UpstreamPool(urls=["http://down:9000", "http://up:9000"],
+                        transport=httpx.MockTransport(handler), timeout=FAST,
+                        total_timeout=5, failure_cooldown=60)
+
+    async def run():
+        results = [await pool.forward({"prompt": "p"}) for _ in range(3)]
+        await pool.aclose()
+        return results
+
+    results = asyncio.run(run())
+    assert all(r == (200, {"completion": "ok"}) for r in results)
+    assert hits == ["down", "up", "up", "up"]
+
+
+def test_all_replicas_unreachable_returns_502():
+    async def handler(request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("refused", request=request)
+
+    pool = UpstreamPool(urls=["http://a:1", "http://b:1"], transport=httpx.MockTransport(handler),
+                        timeout=FAST, total_timeout=5)
+
+    async def run():
+        result = await pool.forward({"prompt": "p"})
+        await pool.aclose()
+        return result
+
+    assert asyncio.run(run()) == (502, {"detail": "upstream unavailable"})
+
+
+def test_non_json_backend_reply_returns_502():
+    transport = httpx.MockTransport(lambda request: httpx.Response(200, text="<html>oops"))
+    pool = UpstreamPool(urls=["http://u1:9000"], transport=transport, timeout=FAST, total_timeout=5)
+
+    async def run():
+        result = await pool.forward({"prompt": "p"})
+        await pool.aclose()
+        return result
+
+    assert asyncio.run(run()) == (502, {"detail": "upstream error"})
+
+
+@pytest.fixture
+def slow_client():
+    c = TestClient(main.app)
+    c.__enter__()
+    main.app.state.pool = UpstreamPool(urls=["http://u1:9000"], transport=_sleeping_transport(5),
+                                       timeout=FAST, total_timeout=0.3)
+    yield c
+    c.__exit__(None, None, None)
+
+
+def test_generate_route_returns_504_within_deadline(slow_client):
+    start = time.monotonic()
+    r = slow_client.post("/v1/generate", json={"prompt": "hi"})
+    assert r.status_code == 504
+    assert r.json() == {"detail": "upstream timed out"}
+    assert time.monotonic() - start < 1.5
+
+
+def test_chat_route_returns_504_within_deadline_and_persists_nothing(slow_client):
+    cid = slow_client.post("/v1/conversations", json={}).json()["id"]
+    start = time.monotonic()
+    r = slow_client.post("/v1/chat", json={"conversation_id": cid, "message": "hello"})
+    assert r.status_code == 504
+    assert r.json()["detail"] == "upstream timed out"
+    assert time.monotonic() - start < 1.5
+    assert slow_client.get(f"/v1/conversations/{cid}/messages").json() == []
