@@ -272,3 +272,22 @@ def test_duplicate_urls_all_unreachable_returns_502():
             await pool.aclose()
 
     assert asyncio.run(run()) == (502, {"detail": "upstream unavailable"})
+
+
+def test_repeated_urls_keep_their_routing_weight():
+    hits: list[str] = []
+
+    async def handler(request: httpx.Request) -> httpx.Response:
+        hits.append(request.url.host)
+        return httpx.Response(200, json={"completion": "ok"})
+
+    pool = UpstreamPool(urls=["http://a:1", "http://a:1", "http://b:1"],
+                        transport=httpx.MockTransport(handler), timeout=FAST)
+
+    async def run():
+        for _ in range(6):
+            await pool.forward({"prompt": "p"})
+        await pool.aclose()
+
+    asyncio.run(run())
+    assert hits == ["a", "a", "b", "a", "a", "b"]
