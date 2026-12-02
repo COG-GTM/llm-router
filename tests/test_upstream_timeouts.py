@@ -365,3 +365,9 @@ def test_reply_clears_infinite_cooldown():
         return cleared
 
     assert asyncio.run(run())
+
+
+def test_openapi_documents_router_errors():
+    paths = main.app.openapi()["paths"]
+    for path in ("/v1/generate", "/v1/chat"):
+        assert {"502", "503", "504"} <= set(paths[path]["post"]["responses"])

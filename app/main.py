@@ -12,7 +12,7 @@ from .routes.conversations import router as conversations_router
 from .routes.info import router as info_router
 from .schemas import GenerateRequest
 from .store import Store
-from .upstream import UpstreamPool
+from .upstream import UPSTREAM_ERROR_RESPONSES, UpstreamPool
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(message)s")
 
@@ -30,7 +30,7 @@ app = FastAPI(lifespan=lifespan)
 app.add_middleware(RequestLogMiddleware)
 
 
-@app.post("/v1/generate")
+@app.post("/v1/generate", responses=UPSTREAM_ERROR_RESPONSES)
 async def generate(req: GenerateRequest):
     status, body = await app.state.pool.forward(req.model_dump())
     return JSONResponse(status_code=status, content=body)
