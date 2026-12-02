@@ -95,7 +95,8 @@ class UpstreamPool:
             try:
                 async with asyncio.timeout(remaining):
                     resp = await self._client.post(f"{url}/v1/completions", json=payload)
-                    return resp.status_code, resp.json()
+                self._down_until.pop(url, None)
+                return resp.status_code, resp.json()
             except (httpx.ConnectError, httpx.ConnectTimeout) as exc:
                 # The request never reached this replica, so trying the next one is safe.
                 log.warning("upstream %s unreachable: %s", _redact(url), exc)

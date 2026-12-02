@@ -291,3 +291,28 @@ def test_repeated_urls_keep_their_routing_weight():
 
     asyncio.run(run())
     assert hits == ["a", "a", "b", "a", "a", "b"]
+
+
+def test_successful_reply_clears_cooldown():
+    down = {"a": True, "b": True}
+    hits: list[str] = []
+
+    async def handler(request: httpx.Request) -> httpx.Response:
+        hits.append(request.url.host)
+        if down[request.url.host]:
+            raise httpx.ConnectError("refused", request=request)
+        return httpx.Response(200, json={"completion": "ok"})
+
+    pool = UpstreamPool(urls=["http://a:1", "http://b:1"], transport=httpx.MockTransport(handler),
+                        timeout=FAST, total_timeout=1, failure_cooldown=60)
+
+    async def run():
+        assert (await pool.forward({"prompt": "p"}))[0] == 502
+        down["b"] = False
+        assert (await pool.forward({"prompt": "p"}))[0] == 200
+        hits.clear()
+        assert (await pool.forward({"prompt": "p"}))[0] == 200
+        await pool.aclose()
+
+    asyncio.run(run())
+    assert hits == ["b"]
