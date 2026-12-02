@@ -643,6 +643,17 @@ button {
   border-color: var(--accent);
 }
 
+.composer-input[aria-invalid="true"] {
+  border-color: var(--error-border);
+}
+
+.composer-limit {
+  align-self: center;
+  color: var(--error-text);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
 .composer-input:disabled {
   background: var(--thread-bg-alt);
   color: var(--text-muted);

@@ -8,9 +8,12 @@ export function Composer() {
   const { state, actions } = useApp();
   const [text, setText] = useState("");
   const disabled = state.pending || state.selectedId == null;
+  // Count code points to match the backend's `len(str)` check.
+  const length = [...text].length;
+  const tooLong = length > MAX_MESSAGE_CHARS;
 
   const send = () => {
-    if (disabled || !text.trim()) return;
+    if (disabled || tooLong || !text.trim()) return;
     void actions.send(text);
     setText("");
   };
@@ -30,7 +33,7 @@ export function Composer() {
         placeholder="Send a message…"
         value={text}
         disabled={disabled}
-        maxLength={MAX_MESSAGE_CHARS}
+        aria-invalid={tooLong}
         onChange={(event) => setText(event.target.value)}
         onKeyDown={onKeyDown}
         rows={1}
@@ -38,11 +41,16 @@ export function Composer() {
       <button
         className="composer-send"
         data-testid="composer-send"
-        disabled={disabled}
+        disabled={disabled || tooLong}
         onClick={send}
       >
         Send
       </button>
+      {tooLong && (
+        <div className="composer-limit" role="alert" data-testid="composer-limit">
+          Message too long ({length.toLocaleString()}/{MAX_MESSAGE_CHARS.toLocaleString()} characters)
+        </div>
+      )}
     </div>
   );
 }
