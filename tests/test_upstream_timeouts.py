@@ -167,3 +167,61 @@ def test_chat_route_returns_504_within_deadline_and_persists_nothing(slow_client
     assert r.json()["detail"] == "upstream timed out"
     assert time.monotonic() - start < 1.5
     assert slow_client.get(f"/v1/conversations/{cid}/messages").json() == []
+
+
+def test_failover_reaches_recovered_replica_while_all_are_cooling_down():
+    hits: list[str] = []
+    healthy = {"a": False, "b": False}
+
+    async def handler(request: httpx.Request) -> httpx.Response:
+        hits.append(request.url.host)
+        if not healthy[request.url.host]:
+            raise httpx.ConnectError("refused", request=request)
+        return httpx.Response(200, json={"completion": "ok"})
+
+    pool = UpstreamPool(urls=["http://a:1", "http://b:1"], transport=httpx.MockTransport(handler),
+                        timeout=FAST, total_timeout=5, failure_cooldown=60)
+
+    async def run():
+        first = await pool.forward({"prompt": "p"})
+        healthy["b"] = True
+        second = await pool.forward({"prompt": "p"})
+        await pool.aclose()
+        return first, second
+
+    first, second = asyncio.run(run())
+    assert first[0] == 502
+    assert second == (200, {"completion": "ok"})
+    assert hits[:2] == ["a", "b"]
+    assert sorted(hits[2:]) in (["b"], ["a", "b"])
+
+
+def test_non_positive_max_inflight_is_clamped(monkeypatch):
+    monkeypatch.setenv("UPSTREAM_MAX_INFLIGHT", "0")
+    transport = httpx.MockTransport(lambda request: httpx.Response(200, json={"completion": "ok"}))
+    pool = UpstreamPool(urls=["http://u1:9000"], transport=transport, timeout=FAST, total_timeout=5)
+
+    async def run():
+        result = await pool.forward({"prompt": "p"})
+        await pool.aclose()
+        return result
+
+    assert asyncio.run(run()) == (200, {"completion": "ok"})
+
+
+def test_failure_logs_redact_url_credentials(caplog):
+    async def handler(request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("refused", request=request)
+
+    pool = UpstreamPool(urls=["http://user:hunter2@a:1"], transport=httpx.MockTransport(handler),
+                        timeout=FAST, total_timeout=5)
+
+    async def run():
+        result = await pool.forward({"prompt": "p"})
+        await pool.aclose()
+        return result
+
+    with caplog.at_level("WARNING", logger="app.upstream"):
+        assert asyncio.run(run())[0] == 502
+    assert "http://a:1" in caplog.text
+    assert "hunter2" not in caplog.text and "user" not in caplog.text

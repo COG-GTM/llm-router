@@ -10,6 +10,14 @@ from . import config
 log = logging.getLogger(__name__)
 
 
+def _redact(url: str) -> str:
+    try:
+        parsed = httpx.URL(url)
+    except httpx.InvalidURL:
+        return "<invalid url>"
+    return str(parsed.copy_with(username=None, password=None))
+
+
 class UpstreamPool:
     """Round-robin client for the backend fleet.
 
@@ -30,8 +38,8 @@ class UpstreamPool:
         self._urls = cycle(self._url_list)
         self._total_timeout = (config.upstream_total_timeout()
                                if total_timeout is None else total_timeout)
-        self._max_inflight = (config.upstream_max_inflight()
-                              if max_inflight is None else max_inflight)
+        self._max_inflight = max(1, config.upstream_max_inflight()
+                                 if max_inflight is None else max_inflight)
         self._failure_cooldown = (config.upstream_failure_cooldown()
                                   if failure_cooldown is None else failure_cooldown)
         self._inflight = 0
@@ -43,19 +51,21 @@ class UpstreamPool:
                 write=config.upstream_write_timeout(),
                 pool=config.upstream_pool_timeout(),
             ),
-            limits=httpx.Limits(max_connections=max(self._max_inflight, 1)),
+            limits=httpx.Limits(max_connections=self._max_inflight),
             transport=transport,
         )
 
-    def _next_url(self) -> str:
+    def _next_url(self, exclude: set[str]) -> str:
         now = time.monotonic()
-        first = None
+        fallback = None
         for _ in range(len(self._url_list)):
             url = next(self._urls)
-            first = first or url
+            if url in exclude:
+                continue
             if self._down_until.get(url, 0.0) <= now:
                 return url
-        return first
+            fallback = fallback or url
+        return fallback
 
     def _mark_down(self, url: str) -> None:
         if self._failure_cooldown > 0:
@@ -73,8 +83,10 @@ class UpstreamPool:
     async def _forward(self, payload: dict) -> tuple[int, dict]:
         deadline = time.monotonic() + self._total_timeout
         attempts = len(self._url_list)
+        tried: set[str] = set()
         for attempt in range(attempts):
-            url = self._next_url()
+            url = self._next_url(tried)
+            tried.add(url)
             remaining = deadline - time.monotonic()
             if remaining <= 0:
                 return 504, {"detail": "upstream timed out"}
@@ -84,16 +96,16 @@ class UpstreamPool:
                     return resp.status_code, resp.json()
             except httpx.ConnectError as exc:
                 # The request never reached this replica, so trying the next one is safe.
-                log.warning("upstream %s unreachable: %s", url, exc)
+                log.warning("upstream %s unreachable: %s", _redact(url), exc)
                 self._mark_down(url)
                 if attempt + 1 == attempts:
                     return 502, {"detail": "upstream unavailable"}
             except (httpx.TimeoutException, TimeoutError):
-                log.warning("upstream %s timed out", url)
+                log.warning("upstream %s timed out", _redact(url))
                 self._mark_down(url)
                 return 504, {"detail": "upstream timed out"}
             except (httpx.HTTPError, ValueError) as exc:
-                log.warning("upstream %s failed: %s", url, exc)
+                log.warning("upstream %s failed: %s", _redact(url), type(exc).__name__)
                 return 502, {"detail": "upstream error"}
         return 502, {"detail": "upstream unavailable"}
 
