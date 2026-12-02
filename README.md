@@ -29,6 +29,19 @@ make bench   # run the k6 load harness
 make e2e     # run the Playwright end-to-end UI tests
 ```
 
+## Upstream limits
+
+Every backend call is bounded. Override the defaults with environment variables when starting the router:
+
+| Variable | Default | Effect |
+|---|---|---|
+| `UPSTREAM_CONNECT_TIMEOUT_S` / `_READ_` / `_WRITE_` / `_POOL_` | 2 / 60 / 10 / 5 | httpx timeouts; a read/write/pool timeout returns 504, a connect timeout fails over to the next replica (502 if all fail) |
+| `UPSTREAM_TOTAL_TIMEOUT_S` | 90 | overall deadline per request, shared by all failover attempts (504) |
+| `UPSTREAM_MAX_INFLIGHT` | 64 | concurrent backend calls; extra requests get 503 immediately |
+| `UPSTREAM_FAILURE_COOLDOWN_S` | 10 | how long an unreachable replica is skipped while another replica is available (0 disables) |
+
+Requests are also bounded: `max_tokens` 1–4096, `prompt`/`message` at most 32,000 characters (422 otherwise).
+
 ## API
 
 | Method | Path                                       | Description                              |
