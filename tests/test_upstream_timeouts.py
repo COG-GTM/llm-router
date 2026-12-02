@@ -225,3 +225,34 @@ def test_failure_logs_redact_url_credentials(caplog):
         assert asyncio.run(run())[0] == 502
     assert "http://a:1" in caplog.text
     assert "hunter" not in caplog.text and "user" not in caplog.text
+
+
+def test_timeout_does_not_put_replica_in_cooldown():
+    hits: list[str] = []
+
+    async def handler(request: httpx.Request) -> httpx.Response:
+        hits.append(request.url.host)
+        if request.content and b"slow" in request.content:
+            await asyncio.sleep(5)
+        return httpx.Response(200, json={"completion": "ok"})
+
+    pool = UpstreamPool(urls=["http://a:1", "http://b:1"], transport=httpx.MockTransport(handler),
+                        timeout=FAST, total_timeout=0.2, failure_cooldown=60)
+
+    async def run():
+        slow = await pool.forward({"prompt": "slow"})
+        rest = [await pool.forward({"prompt": "p"}) for _ in range(3)]
+        await pool.aclose()
+        return slow, rest
+
+    slow, rest = asyncio.run(run())
+    assert slow[0] == 504
+    assert all(r == (200, {"completion": "ok"}) for r in rest)
+    assert hits == ["a", "b", "a", "b"]
+
+
+def test_redact_never_raises():
+    from app.upstream import _redact
+
+    assert _redact("http://user:pw@h:1/k?t=s") == "http://h:1"
+    assert _redact("http://xn--a.example") in ("<invalid url>", "http://xn--a.example")

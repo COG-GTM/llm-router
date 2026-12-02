@@ -14,10 +14,10 @@ def _redact(url: str) -> str:
     """Scheme, host and port only: userinfo, path and query may carry credentials."""
     try:
         parsed = httpx.URL(url)
-    except httpx.InvalidURL:
+        port = f":{parsed.port}" if parsed.port else ""
+        return f"{parsed.scheme}://{parsed.host}{port}"
+    except Exception:
         return "<invalid url>"
-    port = f":{parsed.port}" if parsed.port else ""
-    return f"{parsed.scheme}://{parsed.host}{port}"
 
 
 class UpstreamPool:
@@ -25,8 +25,8 @@ class UpstreamPool:
 
     Every backend call is bounded: httpx connect/read/write/pool timeouts, an
     overall deadline per call, and a cap on in-flight calls that rejects
-    excess requests immediately instead of queueing them. Replicas that fail
-    to connect or time out are skipped for a cooldown period.
+    excess requests immediately instead of queueing them. Replicas that
+    can't be connected to are skipped for a cooldown period.
     """
 
     def __init__(self, urls: list[str] | None = None,
@@ -96,15 +96,16 @@ class UpstreamPool:
                 async with asyncio.timeout(remaining):
                     resp = await self._client.post(f"{url}/v1/completions", json=payload)
                     return resp.status_code, resp.json()
-            except httpx.ConnectError as exc:
+            except (httpx.ConnectError, httpx.ConnectTimeout) as exc:
                 # The request never reached this replica, so trying the next one is safe.
                 log.warning("upstream %s unreachable: %s", _redact(url), exc)
                 self._mark_down(url)
                 if attempt + 1 == attempts:
                     return 502, {"detail": "upstream unavailable"}
             except (httpx.TimeoutException, TimeoutError):
+                # A slow completion is not an outage: don't let one caller's request
+                # take the replica away from everyone else.
                 log.warning("upstream %s timed out", _redact(url))
-                self._mark_down(url)
                 return 504, {"detail": "upstream timed out"}
             except (httpx.HTTPError, ValueError) as exc:
                 log.warning("upstream %s failed: %s", _redact(url), type(exc).__name__)
