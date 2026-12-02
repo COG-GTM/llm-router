@@ -1,6 +1,6 @@
 import os
 
-_DEFAULT = "http://localhost:9001,http://localhost:9002,http://localhost:9003"
+_DEFAULT = "http://127.0.0.1:9001,http://127.0.0.1:9002,http://127.0.0.1:9003"
 
 
 def upstream_urls() -> list[str]:

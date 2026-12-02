@@ -13,11 +13,11 @@ trap cleanup EXIT
 
 [[ -d frontend/dist ]] || (cd frontend && npm ci && npm run build)
 
-if ! curl -sf localhost:9001/healthz >/dev/null 2>&1; then
+if ! curl -sf 127.0.0.1:9001/healthz >/dev/null 2>&1; then
   docker compose up -d
   STARTED_COMPOSE=1
   for _ in $(seq 1 30); do
-    curl -sf localhost:9001/healthz >/dev/null 2>&1 && break
+    curl -sf 127.0.0.1:9001/healthz >/dev/null 2>&1 && break
     sleep 1
   done
 fi

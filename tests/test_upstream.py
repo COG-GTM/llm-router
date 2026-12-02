@@ -9,9 +9,9 @@ from app.upstream import UpstreamPool
 def test_upstream_urls_default(monkeypatch):
     monkeypatch.delenv("LLM_SERVICE_URLS", raising=False)
     assert upstream_urls() == [
-        "http://localhost:9001",
-        "http://localhost:9002",
-        "http://localhost:9003",
+        "http://127.0.0.1:9001",
+        "http://127.0.0.1:9002",
+        "http://127.0.0.1:9003",
     ]
 
 
