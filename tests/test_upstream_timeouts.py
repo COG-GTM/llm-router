@@ -213,7 +213,7 @@ def test_failure_logs_redact_url_credentials(caplog):
     async def handler(request: httpx.Request) -> httpx.Response:
         raise httpx.ConnectError("refused", request=request)
 
-    pool = UpstreamPool(urls=["http://user:hunter2@a:1"], transport=httpx.MockTransport(handler),
+    pool = UpstreamPool(urls=["http://user:hunter2@a:1/key-hunter3?token=hunter4"], transport=httpx.MockTransport(handler),
                         timeout=FAST, total_timeout=5)
 
     async def run():
@@ -224,4 +224,4 @@ def test_failure_logs_redact_url_credentials(caplog):
     with caplog.at_level("WARNING", logger="app.upstream"):
         assert asyncio.run(run())[0] == 502
     assert "http://a:1" in caplog.text
-    assert "hunter2" not in caplog.text and "user" not in caplog.text
+    assert "hunter" not in caplog.text and "user" not in caplog.text

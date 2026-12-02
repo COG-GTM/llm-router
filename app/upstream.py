@@ -11,11 +11,13 @@ log = logging.getLogger(__name__)
 
 
 def _redact(url: str) -> str:
+    """Scheme, host and port only: userinfo, path and query may carry credentials."""
     try:
         parsed = httpx.URL(url)
     except httpx.InvalidURL:
         return "<invalid url>"
-    return str(parsed.copy_with(username=None, password=None))
+    port = f":{parsed.port}" if parsed.port else ""
+    return f"{parsed.scheme}://{parsed.host}{port}"
 
 
 class UpstreamPool:
