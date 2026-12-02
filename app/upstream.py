@@ -22,7 +22,7 @@ def _redact(url: str) -> str:
 
 UPSTREAM_ERROR_RESPONSES = {
     502: {"description": "Upstream unavailable or returned an invalid reply"},
-    503: {"description": "Router busy: too many backend calls in flight"},
+    503: {"description": "Router busy (too many backend calls in flight), or a backend's own 503 passed through"},
     504: {"description": "Upstream timed out"},
 }
 
