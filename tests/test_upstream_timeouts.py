@@ -256,3 +256,19 @@ def test_redact_never_raises():
 
     assert _redact("http://user:pw@h:1/k?t=s") == "http://h:1"
     assert _redact("http://xn--a.example") in ("<invalid url>", "http://xn--a.example")
+
+
+def test_duplicate_urls_all_unreachable_returns_502():
+    async def handler(request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("refused", request=request)
+
+    pool = UpstreamPool(urls=["http://a:1", "http://a:1", "http://b:1"],
+                        transport=httpx.MockTransport(handler), timeout=FAST, total_timeout=1)
+
+    async def run():
+        try:
+            return await pool.forward({"prompt": "p"})
+        finally:
+            await pool.aclose()
+
+    assert asyncio.run(run()) == (502, {"detail": "upstream unavailable"})

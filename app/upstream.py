@@ -36,7 +36,7 @@ class UpstreamPool:
                  total_timeout: float | None = None,
                  max_inflight: int | None = None,
                  failure_cooldown: float | None = None):
-        self._url_list = list(urls or config.upstream_urls())
+        self._url_list = list(dict.fromkeys(urls or config.upstream_urls()))
         self._urls = cycle(self._url_list)
         self._total_timeout = (config.upstream_total_timeout()
                                if total_timeout is None else total_timeout)
