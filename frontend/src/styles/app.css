@@ -649,7 +649,7 @@ button {
 
 .composer-limit {
   align-self: center;
-  color: var(--error-text);
+  color: var(--danger);
   font-size: 12px;
   white-space: nowrap;
 }
