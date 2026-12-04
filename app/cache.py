@@ -2,6 +2,7 @@
 import asyncio
 import hashlib
 import json
+import math
 import os
 import time
 from collections import OrderedDict
@@ -27,6 +28,8 @@ class ResponseCache:
                       if ttl_s is None else ttl_s)
         self.coalesce_max_s = (float(os.environ.get("LLM_CACHE_COALESCE_MAX_S", "5"))
                                if coalesce_max_s is None else coalesce_max_s)
+        if not (math.isfinite(self.ttl_s) and math.isfinite(self.coalesce_max_s)):
+            raise ValueError("cache TTL and coalesce window must be finite")
         self._clock = clock
         self._entries: OrderedDict[str, tuple[float, Result]] = OrderedDict()
         self._inflight: dict[str, tuple[float, asyncio.Task[Result]]] = {}

@@ -183,6 +183,13 @@ def test_limits_come_from_env(monkeypatch):
     assert (cache.max_entries, cache.ttl_s) == (7, 1.5)
 
 
+@pytest.mark.parametrize("ttl", ["inf", "nan"])
+def test_non_finite_ttl_is_rejected(monkeypatch, ttl):
+    monkeypatch.setenv("LLM_CACHE_TTL_S", ttl)
+    with pytest.raises(ValueError):
+        ResponseCache()
+
+
 # -- through the API ---------------------------------------------------------
 
 
