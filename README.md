@@ -45,7 +45,7 @@ make e2e     # run the Playwright end-to-end UI tests
 
 ## Response cache
 
-`/v1/generate` and `/v1/chat` cache successful (200) upstream completions in memory, keyed by the exact `prompt` + `max_tokens`. Concurrent identical requests share one upstream call. `/v1/generate` reports the outcome in an `x-cache` response header (`hit`, `coalesced`, `miss`, `bypass`) and `/v1/info` returns counters under `cache`.
+`/v1/generate` caches successful (200) upstream completions in memory, keyed by the exact `prompt` + `max_tokens`. Concurrent identical requests share one upstream call while that call is younger than `LLM_CACHE_COALESCE_MAX_S`. `/v1/chat` is not cached. `/v1/generate` reports the outcome in an `x-cache` response header (`hit`, `coalesced`, `miss`, `bypass`) and `/v1/info` returns counters under `cache`.
 
 | Env var                 | Default | Meaning                                       |
 |-------------------------|---------|-----------------------------------------------|

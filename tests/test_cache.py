@@ -232,7 +232,7 @@ def test_generate_error_is_retried_upstream_on_next_request():
     assert len(pool.calls) == 2
 
 
-def test_chat_same_first_message_in_two_conversations_reuses_completion():
+def test_chat_is_not_cached():
     pool = FakePool()
     c = client_with(pool)
     replies = []
@@ -240,8 +240,7 @@ def test_chat_same_first_message_in_two_conversations_reuses_completion():
         cid = c.post("/v1/conversations", json={}).json()["id"]
         resp = c.post("/v1/chat", json={"conversation_id": cid, "message": "hello"})
         replies.append(resp.json()["message"]["content"])
-        # the follow-up prompt carries the history, so it is a different key
-        c.post("/v1/chat", json={"conversation_id": cid, "message": "hello"})
+    stats = c.get("/v1/info").json()["cache"]
     c.__exit__(None, None, None)
-    assert replies == ["answer 1", "answer 1"]
-    assert len(pool.calls) == 2
+    assert replies == ["answer 1", "answer 2"]
+    assert stats["misses"] == 0
