@@ -58,7 +58,7 @@ class UpstreamPool:
         denied = False
         try:
             while True:
-                if launch and candidates and launch != "primary" and self._tokens < 1:
+                if launch and candidates and launch != "primary" and not self._tokens >= 1:
                     launch = None
                     if not denied:
                         self.stats["budget_denied"] += 1

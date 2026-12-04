@@ -50,7 +50,7 @@ Replicas are picked round-robin. If an attempt has not answered after `HEDGE_DEL
 
 | Variable             | Default | Meaning |
 |----------------------|---------|---------|
-| `HEDGE_DELAY_MS`     | `300`   | Wait before sending the request to another replica |
+| `HEDGE_DELAY_MS`     | `300`   | Wait before sending the request to another replica (minimum 5 ms) |
 | `HEDGE_MAX_ATTEMPTS` | `3`     | Attempts per request including the first; `1` restores single-attempt behaviour |
 | `HEDGE_BUDGET_RATIO` | `0.6`   | Average extra attempts (hedges and failovers) allowed per request; none are sent once it is spent |
 
