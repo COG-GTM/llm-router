@@ -36,12 +36,23 @@ make e2e     # run the Playwright end-to-end UI tests
 | POST   | `/v1/generate`                               | Forward a single prompt to the backend fleet |
 | POST   | `/v1/chat`                                   | Send a message to a conversation and get a reply |
 | GET    | `/v1/info`                                   | App name, version, and available models |
+| GET    | `/v1/upstream/stats`                         | Request, hedge, and failover counters for the backend pool |
 | GET    | `/v1/conversations?q=`                       | List conversations, optionally filtered by title |
 | POST   | `/v1/conversations`                          | Create a conversation |
 | PATCH  | `/v1/conversations/{id}`                     | Rename and/or pin/unpin a conversation |
 | DELETE | `/v1/conversations/{id}`                     | Delete a conversation |
 | GET    | `/v1/conversations/{id}/messages?limit=&before=` | List messages in a conversation, with optional pagination |
 | GET    | `/v1/conversations/{id}/export`              | Download the conversation as a markdown transcript |
+
+## Upstream hedging
+
+Replicas are picked round-robin. If an attempt has not answered after `HEDGE_DELAY_MS`, the same request is also sent to the next replica and the first answer wins; the slower attempts are cancelled. An attempt that fails (transport error or 5xx) is replaced immediately.
+
+| Variable             | Default | Meaning |
+|----------------------|---------|---------|
+| `HEDGE_DELAY_MS`     | `300`   | Wait before sending the request to another replica |
+| `HEDGE_MAX_ATTEMPTS` | `3`     | Attempts per request including the first; `1` restores single-attempt behaviour |
+| `HEDGE_BUDGET_RATIO` | `0.6`   | Average hedge attempts allowed per request; further hedges are skipped once it is spent |
 
 ## Layout
 
