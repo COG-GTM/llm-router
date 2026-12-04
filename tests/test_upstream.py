@@ -1,6 +1,7 @@
 import asyncio
 
 import httpx
+import pytest
 
 from app.config import upstream_urls
 from app.upstream import UpstreamPool
@@ -209,4 +210,27 @@ def test_failing_replica_is_penalised():
 
     results = asyncio.run(run())
     assert results[0] == (503, {"detail": "down"})
+    assert hits.count("bad") == 1
+
+
+def test_malformed_reply_is_penalised():
+    hits: list[str] = []
+
+    async def handler(request: httpx.Request) -> httpx.Response:
+        hits.append(request.url.host)
+        if request.url.host == "bad":
+            return httpx.Response(200, content=b"not json")
+        return httpx.Response(200, json={"completion": "ok"})
+
+    pool = UpstreamPool(urls=["http://bad:9000", "http://good:9000"],
+                        transport=httpx.MockTransport(handler), probe_interval=1e9)
+
+    async def run():
+        with pytest.raises(ValueError):
+            await pool.forward({"prompt": "p"})
+        for _ in range(19):
+            await pool.forward({"prompt": "p"})
+        await pool.aclose()
+
+    asyncio.run(run())
     assert hits.count("bad") == 1

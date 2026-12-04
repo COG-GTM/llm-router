@@ -75,9 +75,10 @@ class UpstreamPool:
         latency = _FAILURE_PENALTY_S
         try:
             resp = await self._client.post(f"{replica.url}/v1/completions", json=payload)
+            body = resp.json()
             if resp.status_code < 500:
                 latency = self._clock() - started
-            return resp.status_code, resp.json()
+            return resp.status_code, body
         finally:
             replica.in_flight -= 1
             replica.samples.append((self._clock(), latency))
