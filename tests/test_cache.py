@@ -145,6 +145,27 @@ def test_cancelled_caller_does_not_cancel_fetch_for_other_waiters():
     assert len(fetch.calls) == 1
 
 
+def test_stalled_fetch_stops_capturing_new_requests():
+    now = [0.0]
+    cache = ResponseCache(max_entries=8, ttl_s=60, coalesce_max_s=5, clock=lambda: now[0])
+
+    async def run():
+        stalled = CountingFetch(gate=asyncio.Event())  # never released
+        leader = asyncio.ensure_future(cache.get_or_fetch({"prompt": "p"}, stalled))
+        await asyncio.sleep(0)
+        now[0] = 5.0
+        fresh = CountingFetch()
+        retry = await cache.get_or_fetch({"prompt": "p"}, fresh)
+        later = await cache.get_or_fetch({"prompt": "p"}, fresh)
+        leader.cancel()
+        return stalled, fresh, retry, later
+
+    stalled, fresh, retry, later = asyncio.run(run())
+    assert retry == (OK, "miss")
+    assert later == (OK, "hit")
+    assert (len(stalled.calls), len(fresh.calls)) == (1, 1)
+
+
 def test_max_entries_zero_disables_caching():
     cache, fetch = ResponseCache(max_entries=0, ttl_s=60), CountingFetch()
 

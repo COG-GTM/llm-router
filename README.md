@@ -51,6 +51,7 @@ make e2e     # run the Playwright end-to-end UI tests
 |-------------------------|---------|-----------------------------------------------|
 | `LLM_CACHE_MAX_ENTRIES` | `1024`  | LRU bound on cached completions; `0` disables |
 | `LLM_CACHE_TTL_S`       | `300`   | Seconds a cached completion stays valid       |
+| `LLM_CACHE_COALESCE_MAX_S` | `5`  | A request only joins an in-flight identical call younger than this; older ones are treated as stalled |
 
 ## Layout
 
