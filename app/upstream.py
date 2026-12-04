@@ -6,6 +6,7 @@ import httpx
 from .config import hedge_budget_ratio, hedge_delay_s, hedge_max_attempts, upstream_urls
 
 _BUDGET_BURST = 10.0
+_MIN_HEDGE_DELAY = 0.005
 
 
 class UpstreamPool:
@@ -28,7 +29,9 @@ class UpstreamPool:
         self._urls = urls
         self._starts = cycle(range(len(urls)))
         self._client = httpx.AsyncClient(timeout=None, transport=transport)
-        self._hedge_delay = hedge_delay_s() if hedge_delay is None else hedge_delay
+        # floor the delay so a spent budget cannot turn the hedge timer into a busy loop
+        delay = hedge_delay_s() if hedge_delay is None else hedge_delay
+        self._hedge_delay = max(_MIN_HEDGE_DELAY, delay)
         attempts = hedge_max_attempts() if max_attempts is None else max_attempts
         self._max_attempts = max(1, attempts)
         self._hedge_budget = hedge_budget_ratio() if hedge_budget is None else hedge_budget
@@ -55,6 +58,11 @@ class UpstreamPool:
         denied = False
         try:
             while True:
+                if launch and candidates and launch != "primary" and self._tokens < 1:
+                    launch = None
+                    if not denied:
+                        self.stats["budget_denied"] += 1
+                        denied = True
                 if launch and candidates:
                     task = asyncio.create_task(self._attempt(candidates.pop(0), payload))
                     pending.add(task)
@@ -72,11 +80,7 @@ class UpstreamPool:
                     pending, timeout=self._hedge_delay if candidates else None,
                     return_when=asyncio.FIRST_COMPLETED)
                 if not done:
-                    if self._tokens >= 1:
-                        launch = "hedges"
-                    elif not denied:
-                        self.stats["budget_denied"] += 1
-                        denied = True
+                    launch = "hedges"
                     continue
                 winner: asyncio.Task | None = None
                 for task in done:
@@ -90,7 +94,7 @@ class UpstreamPool:
                     if winner in hedges:
                         self.stats["hedge_wins"] += 1
                     return winner.result()
-                launch = "failovers" if self._tokens >= 1 else None
+                launch = "failovers"
         finally:
             for task in pending:
                 task.cancel()

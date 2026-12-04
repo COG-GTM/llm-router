@@ -230,6 +230,7 @@ def test_failover_spends_budget():
     results = _forward(pool, n=15)
     assert all(status == 500 for status, _ in results)
     assert pool.stats["failovers"] == 10
+    assert pool.stats["budget_denied"] == 5
     assert len(hits) == 25
 
 
