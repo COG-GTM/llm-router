@@ -68,3 +68,4 @@ class InfoResponse(BaseModel):
     version: str
     models: list[str]
     uptime_s: float
+    cache: dict | None = None
