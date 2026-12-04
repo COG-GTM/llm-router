@@ -44,6 +44,9 @@ class UpstreamPool:
 
     def _pick(self) -> _Replica:
         now = self._clock()
+        for r in self._replicas:
+            while r.samples and now - r.samples[0][0] > _SAMPLE_TTL_S:
+                r.samples.popleft()
         stale = [
             r for r in self._replicas
             if r.in_flight == 0
@@ -77,10 +80,7 @@ class UpstreamPool:
             return resp.status_code, resp.json()
         finally:
             replica.in_flight -= 1
-            now = self._clock()
-            replica.samples.append((now, latency))
-            while now - replica.samples[0][0] > _SAMPLE_TTL_S:
-                replica.samples.popleft()
+            replica.samples.append((self._clock(), latency))
 
     async def aclose(self) -> None:
         await self._client.aclose()

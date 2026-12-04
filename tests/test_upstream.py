@@ -128,6 +128,32 @@ def test_idle_slow_replica_is_probed_and_recovers():
     assert hits.count("b") >= 80
 
 
+def test_recovered_replica_is_retried_under_sparse_traffic():
+    hits: list[str] = []
+    clock = _FakeClock()
+    latency = {"a": 0.125, "b": 1.25}
+    pool = UpstreamPool(
+        urls=["http://a:9000", "http://b:9000"],
+        transport=_timed_transport(hits, clock, lambda host, n: latency[host]),
+        clock=clock, probe_interval=5.0,
+    )
+
+    async def run():
+        # every request arrives after all replicas have gone stale
+        for _ in range(4):
+            await pool.forward({"prompt": "p"})
+            clock.now += 6.0
+        latency["b"] = 0.125
+        del hits[:]
+        for _ in range(20):
+            await pool.forward({"prompt": "p"})
+            clock.now += 6.0
+        await pool.aclose()
+
+    asyncio.run(run())
+    assert hits.count("b") >= 8
+
+
 def test_slow_replica_takes_overflow_when_fast_one_is_saturated():
     hits: list[str] = []
     clock = _FakeClock()
