@@ -215,15 +215,19 @@ def test_failing_replica_is_penalised():
 
 def test_malformed_reply_is_penalised():
     hits: list[str] = []
+    clock = _FakeClock()
 
     async def handler(request: httpx.Request) -> httpx.Response:
         hits.append(request.url.host)
         if request.url.host == "bad":
+            clock.now += 0.125
             return httpx.Response(200, content=b"not json")
+        clock.now += 1.25
         return httpx.Response(200, json={"completion": "ok"})
 
     pool = UpstreamPool(urls=["http://bad:9000", "http://good:9000"],
-                        transport=httpx.MockTransport(handler), probe_interval=1e9)
+                        transport=httpx.MockTransport(handler), clock=clock,
+                        probe_interval=1e9)
 
     async def run():
         with pytest.raises(ValueError):
@@ -234,3 +238,18 @@ def test_malformed_reply_is_penalised():
 
     asyncio.run(run())
     assert hits.count("bad") == 1
+
+
+def test_unencodable_payload_does_not_penalise_a_replica():
+    hits: list[str] = []
+    pool = UpstreamPool(urls=["http://u1:9000"], transport=_recording_transport(hits))
+
+    async def run():
+        with pytest.raises(UnicodeEncodeError):
+            await pool.forward({"prompt": "a\ud800b"})
+        await pool.aclose()
+
+    asyncio.run(run())
+    assert hits == []
+    assert not pool._replicas[0].samples
+    assert pool._replicas[0].in_flight == 0
