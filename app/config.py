@@ -19,5 +19,5 @@ def hedge_max_attempts() -> int:
 
 
 def hedge_budget_ratio() -> float:
-    """Hedge attempts allowed per request on average (cap on extra backend load)."""
+    """Extra attempts (hedges and failovers) allowed per request on average (cap on extra backend load)."""
     return float(os.environ.get("HEDGE_BUDGET_RATIO", "0.6"))

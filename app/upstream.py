@@ -14,9 +14,9 @@ class UpstreamPool:
     If an attempt has not answered within `hedge_delay` seconds, the same
     payload is also sent to the next replica in the rotation and the first
     answer wins; the losing attempts are cancelled. Attempts that fail
-    (transport error or 5xx) are replaced immediately. Hedges are paid for from
-    a token bucket that earns `hedge_budget` tokens per request, which caps the
-    extra backend load when the whole fleet is slow.
+    (transport error or 5xx) are replaced immediately. Every extra attempt is
+    paid for from a token bucket that earns `hedge_budget` tokens per request,
+    which caps the extra backend load when the whole fleet is slow or failing.
     """
 
     def __init__(self, urls: list[str] | None = None,
@@ -25,11 +25,12 @@ class UpstreamPool:
                  max_attempts: int | None = None,
                  hedge_budget: float | None = None):
         urls = urls or upstream_urls()
-        self._urls = cycle(urls)
+        self._urls = urls
+        self._starts = cycle(range(len(urls)))
         self._client = httpx.AsyncClient(timeout=None, transport=transport)
         self._hedge_delay = hedge_delay_s() if hedge_delay is None else hedge_delay
         attempts = hedge_max_attempts() if max_attempts is None else max_attempts
-        self._max_attempts = max(1, min(attempts, len(urls)))
+        self._max_attempts = max(1, attempts)
         self._hedge_budget = hedge_budget_ratio() if hedge_budget is None else hedge_budget
         self._tokens = _BUDGET_BURST
         self.stats = {"requests": 0, "hedged_requests": 0, "hedges": 0,
@@ -42,51 +43,54 @@ class UpstreamPool:
     async def forward(self, payload: dict) -> tuple[int, dict]:
         self.stats["requests"] += 1
         self._tokens = min(self._tokens + self._hedge_budget, _BUDGET_BURST)
-        tried: list[str] = []
+        start = next(self._starts)
+        # the primary is plain round-robin; extra attempts go to the replicas after it
+        candidates = list(dict.fromkeys(self._urls[start:] + self._urls[:start]))
+        candidates = candidates[:self._max_attempts]
         pending: set[asyncio.Task] = set()
-        first: asyncio.Task | None = None
+        hedges: set[asyncio.Task] = set()
         failure: tuple[int, dict] | BaseException | None = None
+        launch: str | None = "primary"
         denied = False
         try:
             while True:
-                attempts_left = len(tried) < self._max_attempts
-                if not pending:
-                    if not attempts_left:
-                        break
-                    if tried:
-                        self.stats["failovers"] += 1
-                    url = next(u for u in self._urls if u not in tried)
-                    tried.append(url)
-                    task = asyncio.create_task(self._attempt(url, payload))
-                    first = first or task
+                if launch and candidates:
+                    task = asyncio.create_task(self._attempt(candidates.pop(0), payload))
                     pending.add(task)
-                    continue
-                may_hedge = attempts_left and self._tokens >= 1
-                if attempts_left and not may_hedge and not denied:
+                    if launch != "primary":
+                        self._tokens -= 1
+                        self.stats[launch] += 1
+                    if launch == "hedges":
+                        if not hedges:
+                            self.stats["hedged_requests"] += 1
+                        hedges.add(task)
+                launch = None
+                if not pending:
+                    break
+                may_hedge = bool(candidates) and self._tokens >= 1
+                if candidates and not may_hedge and not denied:
                     self.stats["budget_denied"] += 1
                     denied = True
                 done, pending = await asyncio.wait(
                     pending, timeout=self._hedge_delay if may_hedge else None,
                     return_when=asyncio.FIRST_COMPLETED)
                 if not done:
-                    self._tokens -= 1
-                    self.stats["hedges"] += 1
-                    if len(tried) == 1:
-                        self.stats["hedged_requests"] += 1
-                    url = next(u for u in self._urls if u not in tried)
-                    tried.append(url)
-                    pending.add(asyncio.create_task(self._attempt(url, payload)))
+                    # other requests may have spent the budget while this one waited
+                    launch = "hedges" if self._tokens >= 1 else None
                     continue
+                winner: asyncio.Task | None = None
                 for task in done:
                     if task.exception() is not None:
                         failure = task.exception()
-                        continue
-                    status, body = task.result()
-                    if status < 500:
-                        if task is not first:
-                            self.stats["hedge_wins"] += 1
-                        return status, body
-                    failure = (status, body)
+                    elif task.result()[0] < 500:
+                        winner = winner or task
+                    else:
+                        failure = task.result()
+                if winner is not None:
+                    if winner in hedges:
+                        self.stats["hedge_wins"] += 1
+                    return winner.result()
+                launch = "failovers" if self._tokens >= 1 else None
         finally:
             for task in pending:
                 task.cancel()

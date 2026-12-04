@@ -176,3 +176,58 @@ def test_transport_error_fails_over_then_raises_if_all_fail():
         pass
     else:
         raise AssertionError("expected ConnectError")
+
+
+def test_primary_stays_round_robin_when_every_request_hedges():
+    hits: list[str] = []
+    pool = UpstreamPool(urls=["http://u1:9000", "http://u2:9000"],
+                        transport=_fleet({"u1": 0.03, "u2": 0.03}, hits), hedge_delay=0.005)
+    _forward(pool, n=4)
+    assert hits[::2] == ["u1", "u2", "u1", "u2"]
+    assert hits[1::2] == ["u2", "u1", "u2", "u1"]
+
+
+def test_duplicate_urls_do_not_hang():
+    hits: list[str] = []
+    pool = UpstreamPool(urls=["http://u1:9000", "http://u1:9000", "http://u2:9000"],
+                        transport=_fleet({}, hits, statuses={"u1": 500, "u2": 500}),
+                        hedge_delay=5)
+    assert _forward(pool)[0][0] == 500
+    assert hits == ["u1", "u2"]
+
+
+def test_failed_hedge_is_replaced_while_primary_still_pending():
+    hits: list[str] = []
+    pool = UpstreamPool(urls=_URLS, transport=_fleet({"u1": 5}, hits, statuses={"u2": 503}),
+                        hedge_delay=0.02)
+    assert _forward(pool) == [(200, {"completion": "u3"})]
+    assert hits == ["u1", "u2", "u3"]
+    assert pool.stats["hedges"] == 1
+    assert pool.stats["failovers"] == 1
+    assert pool.stats["hedge_wins"] == 0
+
+
+def test_concurrent_requests_cannot_overspend_budget():
+    hits: list[str] = []
+    pool = UpstreamPool(urls=["http://u1:9000", "http://u2:9000"],
+                        transport=_fleet({"u1": 0.05, "u2": 0.05}, hits),
+                        hedge_delay=0.01, hedge_budget=0)
+
+    async def run():
+        await asyncio.gather(*(pool.forward({"prompt": "p"}) for _ in range(30)))
+        await pool.aclose()
+
+    asyncio.run(run())
+    assert pool.stats["hedges"] == 10
+    assert len(hits) == 40
+
+
+def test_failover_spends_budget():
+    hits: list[str] = []
+    pool = UpstreamPool(urls=["http://u1:9000", "http://u2:9000"],
+                        transport=_fleet({}, hits, statuses={"u1": 500, "u2": 500}),
+                        hedge_delay=5, hedge_budget=0)
+    results = _forward(pool, n=15)
+    assert all(status == 500 for status, _ in results)
+    assert pool.stats["failovers"] == 10
+    assert len(hits) == 25
