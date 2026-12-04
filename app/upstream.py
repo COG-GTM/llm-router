@@ -52,14 +52,14 @@ class UpstreamPool:
             if r.in_flight == 0
             and (not r.samples or now - r.samples[-1][0] >= self._probe_interval)
         ]
-        medians = {r.url: median(lat for _, lat in r.samples)
+        medians = {r: median(lat for _, lat in r.samples)
                    for r in self._replicas if r.samples}
         # a replica with no samples yet is assumed to be as fast as the best one
         unknown = min(medians.values(), default=0.0)
         replica = min(
             stale or self._replicas,
             key=lambda r: (
-                medians.get(r.url, unknown) * (r.in_flight + 1),
+                medians.get(r, unknown) * (r.in_flight + 1),
                 r.in_flight,
                 r.last_picked,
             ),
