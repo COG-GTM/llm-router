@@ -35,13 +35,22 @@ make e2e     # run the Playwright end-to-end UI tests
 |--------|---------------------------------------------|-------------------------------------------|
 | POST   | `/v1/generate`                               | Forward a single prompt to the backend fleet |
 | POST   | `/v1/chat`                                   | Send a message to a conversation and get a reply |
-| GET    | `/v1/info`                                   | App name, version, and available models |
+| GET    | `/v1/info`                                   | App name, version, available models, and cache stats |
 | GET    | `/v1/conversations?q=`                       | List conversations, optionally filtered by title |
 | POST   | `/v1/conversations`                          | Create a conversation |
 | PATCH  | `/v1/conversations/{id}`                     | Rename and/or pin/unpin a conversation |
 | DELETE | `/v1/conversations/{id}`                     | Delete a conversation |
 | GET    | `/v1/conversations/{id}/messages?limit=&before=` | List messages in a conversation, with optional pagination |
 | GET    | `/v1/conversations/{id}/export`              | Download the conversation as a markdown transcript |
+
+## Response cache
+
+`/v1/generate` and `/v1/chat` cache successful (200) upstream completions in memory, keyed by the exact `prompt` + `max_tokens`. Concurrent identical requests share one upstream call. `/v1/generate` reports the outcome in an `x-cache` response header (`hit`, `coalesced`, `miss`, `bypass`) and `/v1/info` returns counters under `cache`.
+
+| Env var                 | Default | Meaning                                       |
+|-------------------------|---------|-----------------------------------------------|
+| `LLM_CACHE_MAX_ENTRIES` | `1024`  | LRU bound on cached completions; `0` disables |
+| `LLM_CACHE_TTL_S`       | `300`   | Seconds a cached completion stays valid       |
 
 ## Layout
 

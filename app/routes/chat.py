@@ -21,8 +21,8 @@ async def chat(body: ChatRequest, request: Request):
     prompt = flatten_history(history, body.message)
 
     start = time.monotonic()
-    status, upstream = await request.app.state.pool.forward(
-        {"prompt": prompt, "max_tokens": body.max_tokens}
+    (status, upstream), _ = await request.app.state.cache.get_or_fetch(
+        {"prompt": prompt, "max_tokens": body.max_tokens}, request.app.state.pool.forward
     )
     latency_ms = int((time.monotonic() - start) * 1000)
 
