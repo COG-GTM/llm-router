@@ -14,7 +14,7 @@ class UpstreamPool:
     If an attempt has not answered within `hedge_delay` seconds, the same
     payload is also sent to the next replica in the rotation and the first
     answer wins; the losing attempts are cancelled. Attempts that fail
-    (transport error or 5xx) are replaced immediately. Every extra attempt is
+    (transport error, 429 or 5xx) are replaced immediately. Every extra attempt is
     paid for from a token bucket that earns `hedge_budget` tokens per request,
     which caps the extra backend load when the whole fleet is slow or failing.
     """
@@ -49,7 +49,8 @@ class UpstreamPool:
         candidates = candidates[:self._max_attempts]
         pending: set[asyncio.Task] = set()
         hedges: set[asyncio.Task] = set()
-        failure: tuple[int, dict] | BaseException | None = None
+        failure: tuple[int, dict] | None = None
+        error: BaseException | None = None
         launch: str | None = "primary"
         denied = False
         try:
@@ -67,22 +68,21 @@ class UpstreamPool:
                 launch = None
                 if not pending:
                     break
-                may_hedge = bool(candidates) and self._tokens >= 1
-                if candidates and not may_hedge and not denied:
-                    self.stats["budget_denied"] += 1
-                    denied = True
                 done, pending = await asyncio.wait(
-                    pending, timeout=self._hedge_delay if may_hedge else None,
+                    pending, timeout=self._hedge_delay if candidates else None,
                     return_when=asyncio.FIRST_COMPLETED)
                 if not done:
-                    # other requests may have spent the budget while this one waited
-                    launch = "hedges" if self._tokens >= 1 else None
+                    if self._tokens >= 1:
+                        launch = "hedges"
+                    elif not denied:
+                        self.stats["budget_denied"] += 1
+                        denied = True
                     continue
                 winner: asyncio.Task | None = None
                 for task in done:
                     if task.exception() is not None:
-                        failure = task.exception()
-                    elif task.result()[0] < 500:
+                        error = task.exception()
+                    elif task.result()[0] < 500 and task.result()[0] != 429:
                         winner = winner or task
                     else:
                         failure = task.result()
@@ -94,8 +94,8 @@ class UpstreamPool:
         finally:
             for task in pending:
                 task.cancel()
-        if isinstance(failure, BaseException):
-            raise failure
+        if failure is None:
+            raise error
         return failure
 
     async def aclose(self) -> None:

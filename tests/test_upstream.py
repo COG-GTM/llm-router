@@ -231,3 +231,39 @@ def test_failover_spends_budget():
     assert all(status == 500 for status, _ in results)
     assert pool.stats["failovers"] == 10
     assert len(hits) == 25
+
+
+def test_429_from_hedge_does_not_cancel_primary():
+    hits: list[str] = []
+    pool = UpstreamPool(urls=_URLS, transport=_fleet({"u1": 0.08}, hits, statuses={"u2": 429}),
+                        hedge_delay=0.02, max_attempts=2)
+    assert _forward(pool) == [(200, {"completion": "u1"})]
+    assert hits == ["u1", "u2"]
+
+
+def test_upstream_error_response_preferred_over_transport_error():
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.host == "u1":
+            return httpx.Response(503, json={"detail": "overloaded"})
+        raise httpx.ConnectError("down")
+
+    pool = UpstreamPool(urls=_URLS, transport=httpx.MockTransport(handler), hedge_delay=5)
+    assert _forward(pool) == [(503, {"detail": "overloaded"})]
+
+
+def test_hedge_resumes_when_budget_refills():
+    hits: list[str] = []
+    pool = UpstreamPool(urls=_URLS, transport=_fleet({"u1": 5}, hits), hedge_delay=0.02)
+    pool._tokens = 0
+
+    async def run():
+        slow = asyncio.create_task(pool.forward({"prompt": "p"}))
+        await asyncio.sleep(0.03)
+        assert hits == ["u1"]
+        pool._tokens = 1
+        result = await slow
+        await pool.aclose()
+        return result
+
+    assert asyncio.run(run()) == (200, {"completion": "u2"})
+    assert pool.stats["budget_denied"] == 1

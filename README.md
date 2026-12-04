@@ -46,7 +46,7 @@ make e2e     # run the Playwright end-to-end UI tests
 
 ## Upstream hedging
 
-Replicas are picked round-robin. If an attempt has not answered after `HEDGE_DELAY_MS`, the same request is also sent to the next replica and the first answer wins; the slower attempts are cancelled. An attempt that fails (transport error or 5xx) is replaced immediately.
+Replicas are picked round-robin. If an attempt has not answered after `HEDGE_DELAY_MS`, the same request is also sent to the next replica and the first answer wins; the slower attempts are cancelled. An attempt that fails (transport error, 429 or 5xx) is replaced immediately.
 
 | Variable             | Default | Meaning |
 |----------------------|---------|---------|
