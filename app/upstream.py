@@ -100,7 +100,8 @@ class UpstreamPool:
         try:
             resp = await self._client.send(request)
             body = resp.json()
-            if resp.status_code < 500:
+            # a fast 429 or 5xx must not make the replica look fast
+            if resp.status_code < 500 and resp.status_code != 429:
                 latency = self._clock() - started
             return resp.status_code, body
         except asyncio.CancelledError:

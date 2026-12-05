@@ -510,3 +510,13 @@ def test_replica_that_always_loses_to_its_hedge_is_avoided():
     # u1 never answers before it is cancelled, but its cancelled attempts still count as slow
     assert hits[-6:] == ["u2"] * 6
     assert pool.stats["hedges"] <= 3
+
+
+def test_rate_limited_replica_is_penalised():
+    hits: list[str] = []
+    pool = UpstreamPool(urls=["http://limited:9000", "http://good:9000"],
+                        transport=_fleet({"good": 0.01}, hits, statuses={"limited": 429}),
+                        probe_interval=1e9, max_attempts=1)
+    results = _forward(pool, n=20)
+    assert results[0][0] == 429
+    assert hits.count("limited") == 1
